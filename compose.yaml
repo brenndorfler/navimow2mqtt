@@ -1,0 +1,10 @@
+services:
+  navimow2mqtt:
+    # Empfohlen: NAVIMOW_IMAGE=ghcr.io/brenndorfler/navimow2mqtt:latest setzen,
+    # `docker compose pull` und danach `docker compose up --no-build -d` ausführen.
+    # Entwicklung: Ohne NAVIMOW_IMAGE baut `docker compose up --build -d` lokal.
+    image: ${NAVIMOW_IMAGE:-navimow2mqtt:local}
+    build: .
+    env_file:
+      - .env
+    restart: unless-stopped

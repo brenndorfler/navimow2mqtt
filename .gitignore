@@ -1,0 +1,29 @@
+# Local reference repositories
+references/
+
+# Secrets
+.env
+.env.*
+!.env.example
+secrets/
+*.token
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Runtime
+data/
+exports/
+logs/
+*:Zone.Identifier

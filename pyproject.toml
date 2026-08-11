@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "navimow2mqtt"
+version = "0.6.2"
+description = "Read-only bridge from the Segway Navimow cloud to a local MQTT broker"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+dependencies = [
+    "aiohttp>=3.9,<4",
+    "navimow-sdk==0.1.2",
+    "paho-mqtt>=1.6,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy>=1.10",
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+navimow2mqtt = "navimow2mqtt.__main__:main"
+navimow-auth = "navimow2mqtt.auth.cli:main"
+navimow-analyze = "navimow2mqtt.analysis.cli:main"
+navimow-discover = "navimow2mqtt.discovery.cli:main"
+navimow-export = "navimow2mqtt.export.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["navimow2mqtt"]
+
+[[tool.mypy.overrides]]
+module = ["mower_sdk.*", "paho.*"]
+ignore_missing_imports = true
