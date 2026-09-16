@@ -38,6 +38,7 @@ STATE_ALIASES: dict[str, State] = {
 _CANONICAL = {state.value: state for state in State}
 _MIN_LOCATION_UNIX_MILLISECONDS = 946_684_800_000  # 2000-01-01 UTC
 _MAX_LOCATION_UNIX_MILLISECONDS = 4_102_444_800_000  # 2100-01-01 UTC
+_ACTIVE_STATES = frozenset({State.MOWING, State.RETURNING})
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,18 @@ def normalize_state(value: object) -> tuple[State, str | None]:
     if value in _CANONICAL:
         return _CANONICAL[value], None
     return State.UNKNOWN, value[:256]
+
+
+def is_active_state(state: State) -> bool:
+    """Return whether the normalized state represents mower movement or work."""
+    return state in _ACTIVE_STATES
+
+
+def is_active_location_vehicle_state(value: object) -> bool:
+    """Return whether an evidenced location vehicleState denotes active mowing."""
+    if isinstance(value, bool):
+        return False
+    return value == 4 or value == "4"
 
 
 def normalize_battery(payload: Mapping[str, Any]) -> int | None:

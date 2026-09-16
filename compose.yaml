@@ -4,7 +4,11 @@ services:
     # `docker compose pull` und danach `docker compose up --no-build -d` ausführen.
     # Entwicklung: Ohne NAVIMOW_IMAGE baut `docker compose up --build -d` lokal.
     image: ${NAVIMOW_IMAGE:-navimow2mqtt:local}
-    build: .
+    build:
+      context: .
+      args:
+        NAVIMOW_BUILD_DATE: ${NAVIMOW_BUILD_DATE:-unknown}
+        NAVIMOW_GIT_COMMIT: ${NAVIMOW_GIT_COMMIT:-unknown}
     env_file:
       - .env
     restart: unless-stopped

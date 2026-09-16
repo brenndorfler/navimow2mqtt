@@ -1,13 +1,13 @@
 # navimow2mqtt
 
-`navimow2mqtt` ist eine read-only Brücke von der offiziellen Segway-Navimow-Cloud zu einem lokalen MQTT-Broker. Die Topicstruktur ist generisch und insbesondere für FHEM `MQTT2_DEVICE`, Home Assistant, Node-RED, ioBroker und n8n geeignet. Es gibt keine FHEM-Abhängigkeit und im ersten Meilenstein keinerlei Mähersteuerung.
+`navimow2mqtt` ist eine Brücke von der offiziellen Segway-Navimow-Cloud zu einem lokalen MQTT-Broker. Die Topicstruktur ist generisch und insbesondere für FHEM `MQTT2_DEVICE`, Home Assistant, Node-RED, ioBroker und n8n geeignet. Es gibt keine FHEM-Abhängigkeit.
 
 > **Projektstatus:** Frühe öffentliche Version. Der Cloudzugriff basiert auf beobachtetem und in
 > den Referenzprojekten belegtem Verhalten, nicht auf einer öffentlich zugesicherten Segway-API.
 
 ## Features
 
-- Strikt lesender Cloudbetrieb ohne Command-Topics oder Steueraufrufe
+- Read-Telemetrie sowie optionaler, streng allow-gelisteter lokaler Mähersteuerkanal
 - Mehrere Mäher, normalisierte Zustände, Batterie und Availability
 - Explizite Segway-MQTT-Subscriptions ohne Wildcards
 - Retained lokaler MQTT-Vertrag mit Last Will und sauberem Shutdown
@@ -126,6 +126,35 @@ Gerätedaten noch Credentials aus.
 
 Die Konfiguration erfolgt ausschließlich über Umgebung oder `.env`. Im echten Modus sind mindestens `NAVIMOW_ACCESS_TOKEN` und `MQTT_HOST` erforderlich. Alle Optionen und sicheren Defaults stehen in `.env.example`. Tokens und Passwörter niemals committen.
 
+### Cloud-MQTT-Empfangs-Watchdog
+
+Der standardmäßig aktivierte Watchdog prüft nur eine bereits erfolgreich aufgebaute
+Cloud-MQTT-Verbindung, nachdem mindestens eine Cloud-Payload eingetroffen ist. Er verwendet
+120 Sekunden ohne Payload, wenn mindestens ein Gerät den normalisierten Zustand `mowing` oder
+`returning` hat; bei allen anderen bekannten Zuständen gelten 2.700 Sekunden. Der beobachtete
+Location-Wert `vehicleState=4` gilt zusätzlich als 300 Sekunden langer Aktivitätshinweis und
+überschreibt den normalisierten Hauptzustand nicht dauerhaft.
+
+`NAVIMOW_WATCHDOG_CHECK_INTERVAL_SECONDS` (Standard 15) bestimmt das Prüfintervall;
+`NAVIMOW_WATCHDOG_COOLDOWN_SECONDS` (Standard 300) verhindert wiederholte Reconnects. Ein
+Auslösen verwendet den vorhandenen kontrollierten SDK-Disconnect und damit den bestehenden
+Token-/Credential-Refresh- und Reconnect-Pfad. Es verändert keine MQTT-Payloads oder Topics.
+
+### Predictive Start Guard
+
+Der optionale, standardmäßig aktivierte Predictive Start Guard lernt bestätigte
+`docked → active`-Starts je Gerät in `/app/data/start-history.json`. Unvollständig beobachtete
+Starts werden nicht für die Prognose verwendet. Nach mindestens zwei eng beieinanderliegenden
+Starts wird ein robuster lokaler Tageszeit-Median gelernt; ein Wochentagsmodell wird erst ab drei
+stabilen Samples bevorzugt. Die letzten sieben Starts dürfen die robuste Langzeitprognose
+begrenzt an saisonale Verschiebungen anpassen.
+
+Fünf Minuten vor dem erwarteten Start und zum erwarteten Zeitpunkt prüft der Guard ausschließlich
+die Frische des betreffenden Geräts. Bei `docked` und mehr als 300 Sekunden ohne dessen
+Cloud-Payload verwendet er denselben kontrollierten Cloud-MQTT-Rebuild wie der Empfangs-Watchdog.
+Andere Geräte können einen stillen Zielmäher nicht gesund erscheinen lassen. Die relevanten
+Variablen beginnen mit `NAVIMOW_PREDICTIVE_GUARD_`; sichere Defaults stehen in `.env.example`.
+
 ### Docker Quick Start
 
 Voraussetzung ist ein erreichbarer MQTT-Broker. Der Beispielhost `mqtt` funktioniert nur, wenn
@@ -166,6 +195,64 @@ Zulässige States sind `unknown`, `idle`, `docked`, `charging`, `mowing`, `pause
 Bei genau einem Gerät ersetzt `NAVIMOW_DEVICE_ALIAS` dessen Topicsegment. Bei mehreren
 Geräten wird der globale Alias mit einem stabilen Hash der Geräte-ID ergänzt, damit sich die
 retained Topics nicht überschneiden.
+
+### Mower commands
+
+Lokale Steuerung ist aus Sicherheitsgründen standardmäßig deaktiviert. Sie wird ausschließlich
+mit `NAVIMOW_COMMANDS_ENABLED=true` aktiviert und akzeptiert dann nur UTF-8-Text auf diesem
+Topic (Groß-/Kleinschreibung und umgebender Whitespace sind egal):
+
+```text
+navimow2mqtt/<device-topic-id>/set/command
+```
+
+`<device-topic-id>` ist exakt dasselbe Topicsegment wie bei `state` und `location` (einschließlich
+eines eventuellen Alias-/Hash-Suffixes bei mehreren Geräten), nicht zwingend die rohe Seriennummer.
+
+Erlaubte Payloads und konservative Voraussetzungen des zuletzt frischen normalisierten States:
+
+- `start`: `docked` oder `idle`
+- `pause`: `mowing`
+- `resume`: `paused`
+- `dock`: `mowing`, `paused` oder `idle`
+- `stop`: `mowing` oder `paused` (experimentell, siehe unten)
+
+Der Zustand muss jünger als `NAVIMOW_STATE_STALE_SECONDS` sein. Ein unbekanntes Gerät, eine
+unbekannte Payload oder eine unzulässige/veraltete State-Kombination wird nicht an die Cloud
+weitergegeben. Jeder Empfang erzeugt ein nicht-retained JSON-Ergebnis auf:
+
+```text
+navimow2mqtt/<device-topic-id>/command/result
+```
+
+`accepted` bedeutet ausschließlich, dass das Gateway validiert hat und genau ein SDK-Write ohne
+unmittelbare Exception zurückkehrte. Es ist keine Bestätigung einer physischen Zustandsänderung;
+diese wird weiterhin nur aus normaler Cloud-Telemetrie abgeleitet. Es gibt keine automatischen
+Command-Retries. Ein erneutes MQTT-Publish ist ein neuer Steuerbefehl.
+
+```bash
+mosquitto_pub -h <broker> -t 'navimow2mqtt/<device-topic-id>/set/command' -m 'pause'
+mosquitto_sub -h <broker> -t 'navimow2mqtt/<device-topic-id>/command/result' -v
+```
+
+> **STOP ist experimentell.** `navimow-sdk` definiert `MowerCommand.STOP` derzeit als
+> `action.devices.commands.StartStop` mit `{ "on": false }`. Ob dies einen Auftrag pausiert,
+> beendet, zurücksetzt oder modell-/firmwareabhängig anders wirkt, ist nicht offiziell geklärt.
+> Bis zur Klärung von [navimow-sdk issue #22](https://github.com/segwaynavimow/navimow-sdk/issues/22)
+> nur beaufsichtigt testen.
+
+Wer auf `navimow2mqtt/+/set/command` publizieren darf, kann den physischen Mäher steuern. Den Broker
+nicht öffentlich exponieren, MQTT-Authentifizierung und ACLs verwenden und Sensor-/FHEM-Clients
+möglichst nur Leserechte geben. Ein generisches ACL-Beispiel:
+
+```text
+# Automation user
+topic write navimow2mqtt/+/set/command
+topic read  navimow2mqtt/#
+
+# Read-only user
+topic read navimow2mqtt/#
+```
 
 ## Fake-Modus
 

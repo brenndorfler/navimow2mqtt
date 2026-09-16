@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 from dataclasses import dataclass
@@ -32,6 +33,9 @@ class FakeClient:
         self.results: list[Result] = []
         self.operations: list[str] = []
         self.disconnected = False
+        self.subscriptions: list[tuple[str, int]] = []
+        self.on_connect: object | None = None
+        self.on_message: object | None = None
 
     def username_pw_set(self, username: str, password: str | None = None) -> None:
         pass
@@ -68,6 +72,10 @@ class FakeClient:
         result.wait_for_publish = wait  # type: ignore[method-assign]
         self.results.append(result)
         return result
+
+    def subscribe(self, topic: str, qos: int = 0) -> tuple[int, int]:
+        self.subscriptions.append((topic, qos))
+        return (0, 1)
 
 
 class FailingConnectClient(FakeClient):
@@ -154,3 +162,57 @@ async def test_last_will_retained_publications_and_null_battery_policy() -> None
     assert all(result.waited for result in client.results)
     assert client.operations[-2:] == ["published:navimow2mqtt/bridge/status", "disconnect"]
     assert client.disconnected
+
+
+@pytest.mark.asyncio
+async def test_commands_subscribe_on_connect_and_results_are_not_retained() -> None:
+    async def run_sync(function: object, *args: object) -> object:
+        return function(*args)  # type: ignore[operator]
+
+    received: list[tuple[str, bytes]] = []
+
+    async def handler(topic: str, payload: bytes) -> None:
+        received.append((topic, payload))
+
+    settings_with_commands = Settings.from_env(
+        {
+            "NAVIMOW_FAKE_MODE": "true",
+            "MQTT_HOST": "local",
+            "NAVIMOW_COMMANDS_ENABLED": "true",
+        }
+    )
+    client = FakeClient()
+    publisher = LocalMQTTPublisher(settings_with_commands, lambda _: client, run_sync)
+    publisher.set_command_handler(handler)
+    await publisher.connect()
+    assert callable(client.on_connect)
+    client.on_connect(client, None, {}, 0)  # type: ignore[operator]
+    assert client.subscriptions == [("navimow2mqtt/+/set/command", 1)]
+    assert callable(client.on_message)
+    client.on_message(  # type: ignore[operator]
+        client,
+        None,
+        type("Message", (), {"topic": "navimow2mqtt/mower/set/command", "payload": b"start"})(),
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert received == [("navimow2mqtt/mower/set/command", b"start")]
+    await publisher.publish_command_result("mower", '{"status":"accepted"}')
+    assert client.published[-1] == (
+        "navimow2mqtt/mower/command/result",
+        '{"status":"accepted"}',
+        1,
+        False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_commands_disabled_does_not_subscribe() -> None:
+    async def run_sync(function: object, *args: object) -> object:
+        return function(*args)  # type: ignore[operator]
+
+    client = FakeClient()
+    publisher = LocalMQTTPublisher(settings(), lambda _: client, run_sync)
+    await publisher.connect()
+    assert client.on_connect is None
+    assert client.on_message is None

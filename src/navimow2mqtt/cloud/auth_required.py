@@ -25,5 +25,8 @@ class AuthenticationRequiredCloudAdapter:
     async def status_payload(self, device_id: str) -> dict[str, Any] | None:
         return None
 
+    async def execute_command(self, device_id: str, command: str) -> None:
+        raise CloudAuthenticationError("Lokale Authentifizierung erforderlich")
+
     async def disconnect(self) -> None:
         return

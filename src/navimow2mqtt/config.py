@@ -107,7 +107,19 @@ class Settings:
     http_fallback_min_interval_seconds: float
     record_raw: bool
     experimental_location_fields: bool
+    commands_enabled: bool
     token_refresh_margin_seconds: float
+    watchdog_enabled: bool
+    watchdog_active_seconds: int
+    watchdog_idle_seconds: int
+    watchdog_check_interval_seconds: int
+    watchdog_cooldown_seconds: int
+    predictive_guard_enabled: bool
+    predictive_guard_stale_seconds: int
+    predictive_guard_precheck_minutes: int
+    predictive_guard_history_days: int
+    predictive_guard_recent_starts: int
+    predictive_guard_max_start_gap_seconds: int
     log_level: str
     max_cloud_payload_bytes: int = field(default=262_144)
     http_timeout_seconds: float = field(default=30.0)
@@ -126,7 +138,13 @@ class Settings:
             "http_fallback_min_interval_seconds="
             f"{self.http_fallback_min_interval_seconds!r}, record_raw={self.record_raw!r}, "
             f"experimental_location_fields={self.experimental_location_fields!r}, "
+            f"commands_enabled={self.commands_enabled!r}, "
             f"token_refresh_margin_seconds={self.token_refresh_margin_seconds!r}, "
+            f"watchdog_enabled={self.watchdog_enabled!r}, "
+            f"watchdog_active_seconds={self.watchdog_active_seconds!r}, "
+            f"watchdog_idle_seconds={self.watchdog_idle_seconds!r}, "
+            f"watchdog_check_interval_seconds={self.watchdog_check_interval_seconds!r}, "
+            f"watchdog_cooldown_seconds={self.watchdog_cooldown_seconds!r}, "
             f"log_level={self.log_level!r})"
         )
 
@@ -159,6 +177,34 @@ class Settings:
             or any(ord(char) < 32 for char in mqtt_client_id)
         ):
             raise ConfigurationError("MQTT_CLIENT_ID ist ungültig")
+        watchdog_active_seconds = _int(
+            env.get("NAVIMOW_WATCHDOG_ACTIVE_SECONDS", "120"),
+            "NAVIMOW_WATCHDOG_ACTIVE_SECONDS",
+            minimum=1,
+            maximum=86_400,
+        )
+        watchdog_idle_seconds = _int(
+            env.get("NAVIMOW_WATCHDOG_IDLE_SECONDS", "2700"),
+            "NAVIMOW_WATCHDOG_IDLE_SECONDS",
+            minimum=1,
+            maximum=604_800,
+        )
+        watchdog_check_interval_seconds = _int(
+            env.get("NAVIMOW_WATCHDOG_CHECK_INTERVAL_SECONDS", "15"),
+            "NAVIMOW_WATCHDOG_CHECK_INTERVAL_SECONDS",
+            minimum=1,
+            maximum=86_400,
+        )
+        if watchdog_active_seconds >= watchdog_idle_seconds:
+            raise ConfigurationError(
+                "NAVIMOW_WATCHDOG_ACTIVE_SECONDS muss kleiner als "
+                "NAVIMOW_WATCHDOG_IDLE_SECONDS sein"
+            )
+        if watchdog_check_interval_seconds >= watchdog_active_seconds:
+            raise ConfigurationError(
+                "NAVIMOW_WATCHDOG_CHECK_INTERVAL_SECONDS muss kleiner als "
+                "NAVIMOW_WATCHDOG_ACTIVE_SECONDS sein"
+            )
         return cls(
             fake_mode=fake_mode,
             access_token=Secret(token_value) if token_value else None,
@@ -193,10 +239,60 @@ class Settings:
                 env.get("NAVIMOW_EXPERIMENTAL_LOCATION_FIELDS", "false"),
                 "NAVIMOW_EXPERIMENTAL_LOCATION_FIELDS",
             ),
+            commands_enabled=_bool(
+                env.get("NAVIMOW_COMMANDS_ENABLED", "false"),
+                "NAVIMOW_COMMANDS_ENABLED",
+            ),
             token_refresh_margin_seconds=_float(
                 env.get("NAVIMOW_TOKEN_REFRESH_MARGIN_SECONDS", "300"),
                 "NAVIMOW_TOKEN_REFRESH_MARGIN_SECONDS",
                 minimum=0,
+            ),
+            watchdog_enabled=_bool(
+                env.get("NAVIMOW_WATCHDOG_ENABLED", "true"), "NAVIMOW_WATCHDOG_ENABLED"
+            ),
+            watchdog_active_seconds=watchdog_active_seconds,
+            watchdog_idle_seconds=watchdog_idle_seconds,
+            watchdog_check_interval_seconds=watchdog_check_interval_seconds,
+            watchdog_cooldown_seconds=_int(
+                env.get("NAVIMOW_WATCHDOG_COOLDOWN_SECONDS", "300"),
+                "NAVIMOW_WATCHDOG_COOLDOWN_SECONDS",
+                minimum=1,
+                maximum=604_800,
+            ),
+            predictive_guard_enabled=_bool(
+                env.get("NAVIMOW_PREDICTIVE_GUARD_ENABLED", "true"),
+                "NAVIMOW_PREDICTIVE_GUARD_ENABLED",
+            ),
+            predictive_guard_stale_seconds=_int(
+                env.get("NAVIMOW_PREDICTIVE_GUARD_STALE_SECONDS", "300"),
+                "NAVIMOW_PREDICTIVE_GUARD_STALE_SECONDS",
+                minimum=1,
+                maximum=86_400,
+            ),
+            predictive_guard_precheck_minutes=_int(
+                env.get("NAVIMOW_PREDICTIVE_GUARD_PRECHECK_MINUTES", "5"),
+                "NAVIMOW_PREDICTIVE_GUARD_PRECHECK_MINUTES",
+                minimum=1,
+                maximum=120,
+            ),
+            predictive_guard_history_days=_int(
+                env.get("NAVIMOW_PREDICTIVE_GUARD_HISTORY_DAYS", "56"),
+                "NAVIMOW_PREDICTIVE_GUARD_HISTORY_DAYS",
+                minimum=1,
+                maximum=3650,
+            ),
+            predictive_guard_recent_starts=_int(
+                env.get("NAVIMOW_PREDICTIVE_GUARD_RECENT_STARTS", "7"),
+                "NAVIMOW_PREDICTIVE_GUARD_RECENT_STARTS",
+                minimum=2,
+                maximum=100,
+            ),
+            predictive_guard_max_start_gap_seconds=_int(
+                env.get("NAVIMOW_PREDICTIVE_GUARD_MAX_START_GAP_SECONDS", "120"),
+                "NAVIMOW_PREDICTIVE_GUARD_MAX_START_GAP_SECONDS",
+                minimum=1,
+                maximum=3600,
             ),
             log_level=log_level,
             max_cloud_payload_bytes=_int(

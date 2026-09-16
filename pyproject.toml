@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "navimow2mqtt"
-version = "0.6.2"
-description = "Read-only bridge from the Segway Navimow cloud to a local MQTT broker"
+version = "0.8.0"
+description = "Bridge from the Segway Navimow cloud to a local MQTT broker"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}

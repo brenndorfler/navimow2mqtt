@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from navimow2mqtt.model.snapshot import DeviceInfo
@@ -26,6 +26,7 @@ class FakeCloudAdapter:
 
     sequence: Sequence[dict[str, Any]] = FAKE_SEQUENCE
     interval_seconds: float = 1.0
+    commands: list[tuple[str, str]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.events: asyncio.Queue[CloudEvent] = asyncio.Queue()
@@ -50,6 +51,12 @@ class FakeCloudAdapter:
 
     async def status_payload(self, _device_id: str) -> dict[str, Any] | None:
         return None
+
+    async def execute_command(self, device_id: str, command: str) -> None:
+        """Record deterministic fake writes without contacting a cloud service."""
+        if device_id not in {device.device_id for device in self.devices}:
+            raise ValueError("unknown_device")
+        self.commands.append((device_id, command))
 
     async def disconnect(self) -> None:
         self._stopping = True

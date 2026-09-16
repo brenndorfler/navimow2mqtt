@@ -5,7 +5,8 @@ Einträgen des jeweiligen Versionsabschnitts erstellt.
 
 ## Unreleased
 
-- Noch keine Änderungen.
+- 0.8.0: Optionalen, standardmäßig deaktivierten lokalen MQTT-Control-Kanal für
+  `start`, `pause`, `resume`, `dock` und experimentelles `stop` ergänzt.
 
 ## 0.6.2 - 2026-08-11
 

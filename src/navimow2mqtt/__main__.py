@@ -12,6 +12,7 @@ from .app import run_application
 from .cloud.token import TokenUnavailableError, resolve_token_provider
 from .config import ConfigurationError, Settings, load_dotenv
 from .mqtt.publisher import LocalMQTTConnectionError
+from .runtime import build_identity
 
 _LOCAL_MQTT_LOGGER = logging.getLogger("navimow2mqtt.mqtt")
 
@@ -65,6 +66,13 @@ async def _main(*, cloud_check: bool = False) -> None:
     logging.basicConfig(
         level=getattr(logging, settings.log_level),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    package_version, build_date, git_commit = build_identity()
+    logging.getLogger("navimow2mqtt").info(
+        "navimow2mqtt starting: version=%s build_date=%s git_commit=%s",
+        package_version,
+        build_date,
+        git_commit[:12] if git_commit != "unknown" else git_commit,
     )
     if cloud_check:
         await check_cloud(settings)

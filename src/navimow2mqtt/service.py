@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from navimow2mqtt.cloud.events import CloudEvent
 from navimow2mqtt.cloud.rest import CloudAuthenticationError
+from navimow2mqtt.commands import (
+    MowerCommand,
+    command_allowed_in_state,
+    parse_command_payload,
+    parse_command_topic,
+)
 from navimow2mqtt.config import Settings
 from navimow2mqtt.model.cache import ExperimentalLocationCache, LocationCache, SnapshotCache
 from navimow2mqtt.model.normalize import normalize_payload
@@ -27,6 +35,7 @@ class CloudAdapter(Protocol):
     async def discover_devices(self) -> list[DeviceInfo]: ...
     async def connect(self) -> None: ...
     async def status_payload(self, device_id: str) -> dict[str, Any] | None: ...
+    async def execute_command(self, device_id: str, command: str) -> None: ...
     async def disconnect(self) -> None: ...
 
 
@@ -65,6 +74,12 @@ class BridgeService:
             "Experimentelle Location-Felder %s",
             "aktiviert" if self.settings.experimental_location_fields else "deaktiviert",
         )
+        _LOGGER.info(
+            "Local mower commands: %s",
+            "enabled" if self.settings.commands_enabled else "disabled",
+        )
+        if self.settings.commands_enabled:
+            self.publisher.set_command_handler(self.handle_local_command)
         await self.publisher.connect()
         await self.publisher.publish_bridge_status("starting")
         try:
@@ -131,6 +146,136 @@ class BridgeService:
             else "degraded"
         )
         await self.publisher.publish_bridge_status(status)
+
+    @staticmethod
+    def _command_timestamp() -> str:
+        return datetime.now().astimezone().isoformat(timespec="seconds")
+
+    async def _publish_command_result(
+        self,
+        device_id: str,
+        command: str,
+        status: str,
+        *,
+        reason: str | None = None,
+        state: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        payload: dict[str, str] = {
+            "command": command,
+            "status": status,
+            "device": device_id,
+            "timestamp": self._command_timestamp(),
+        }
+        if reason is not None:
+            payload["reason"] = reason
+        if state is not None:
+            payload["state"] = state
+        if error_type is not None:
+            payload["error_type"] = error_type
+        await self.publisher.publish_command_result(
+            device_id, json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        )
+
+    async def handle_local_command(self, target: str, payload: bytes) -> None:
+        """Validate one local MQTT command and make at most one cloud write attempt."""
+        device_topic_id = parse_command_topic(target, self.settings.mqtt_base_topic)
+        if device_topic_id is None:
+            _LOGGER.warning("Command rejected: reason=invalid_topic")
+            return
+        parsed = parse_command_payload(payload)
+        command = parsed.value
+        logged_command = command.value if command is not None else "<unsupported>"
+        masked = mask_identifier(device_topic_id)
+        _LOGGER.info("Command received: device=%s command=%s", masked, logged_command)
+        device_id = next(
+            (candidate_id for candidate_id, key in self._keys.items() if key == device_topic_id),
+            None,
+        )
+        if device_id is None or device_id not in self._devices:
+            _LOGGER.info(
+                "Command rejected: device=%s command=%s reason=unknown_device",
+                masked,
+                logged_command,
+            )
+            await self._publish_command_result(
+                device_topic_id, parsed.text, "rejected", reason="unknown_device"
+            )
+            return
+        if command is None:
+            _LOGGER.info(
+                "Command rejected: device=%s command=%s reason=unsupported_command",
+                masked,
+                logged_command,
+            )
+            await self._publish_command_result(
+                device_topic_id, parsed.text, "rejected", reason="unsupported_command"
+            )
+            return
+        assert device_id is not None
+        snapshot = await self.cache.get(device_id)
+        stale = (
+            snapshot is None
+            or snapshot.stale
+            or (datetime.now(UTC) - snapshot.updated_at).total_seconds()
+            > self.settings.state_stale_seconds
+        )
+        if stale:
+            _LOGGER.info(
+                "Command rejected: device=%s command=%s reason=stale_state",
+                masked,
+                command.value,
+            )
+            await self._publish_command_result(
+                device_topic_id, command.value, "rejected", reason="stale_state"
+            )
+            return
+        assert snapshot is not None
+        if not command_allowed_in_state(command, snapshot.state):
+            _LOGGER.info(
+                "Command rejected: device=%s command=%s reason=invalid_state state=%s",
+                masked,
+                command.value,
+                snapshot.state.value,
+            )
+            await self._publish_command_result(
+                device_topic_id,
+                command.value,
+                "rejected",
+                reason="invalid_state",
+                state=snapshot.state.value,
+            )
+            return
+        try:
+            await self.cloud.execute_command(device_id, command.value)
+        except Exception as exc:
+            # Preserve the complete failing stack for production diagnosis, but never render an
+            # upstream exception message: SDK/API exceptions can include response text.
+            safe_exception = RuntimeError(type(exc).__name__)
+            _LOGGER.exception(
+                "Command failed: device=%s command=%s error_type=%s",
+                masked,
+                command.value,
+                type(exc).__name__,
+                exc_info=(RuntimeError, safe_exception, exc.__traceback__),
+            )
+            await self._publish_command_result(
+                device_topic_id,
+                command.value,
+                "failed",
+                reason="cloud_error",
+                error_type=type(exc).__name__,
+            )
+            return
+        suffix = " stop_semantics=experimental" if command is MowerCommand.STOP else ""
+        _LOGGER.info(
+            "Command accepted: device=%s command=%s state=%s%s",
+            masked,
+            command.value,
+            snapshot.state.value,
+            suffix,
+        )
+        await self._publish_command_result(device_topic_id, command.value, "accepted")
 
     async def _consume_events(self) -> None:
         while not self._stopping:

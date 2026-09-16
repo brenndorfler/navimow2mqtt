@@ -49,6 +49,17 @@ async def build_service(settings: Settings) -> tuple[BridgeService, Any | None]:
             max_payload_bytes=settings.max_cloud_payload_bytes,
             connect_timeout_seconds=settings.http_timeout_seconds,
             recorder=RawMQTTRecorder() if settings.record_raw else None,
+            watchdog_enabled=settings.watchdog_enabled,
+            watchdog_active_seconds=settings.watchdog_active_seconds,
+            watchdog_idle_seconds=settings.watchdog_idle_seconds,
+            watchdog_check_interval_seconds=settings.watchdog_check_interval_seconds,
+            watchdog_cooldown_seconds=settings.watchdog_cooldown_seconds,
+            predictive_guard_enabled=settings.predictive_guard_enabled,
+            predictive_guard_stale_seconds=settings.predictive_guard_stale_seconds,
+            predictive_guard_precheck_minutes=settings.predictive_guard_precheck_minutes,
+            predictive_guard_history_days=settings.predictive_guard_history_days,
+            predictive_guard_recent_starts=settings.predictive_guard_recent_starts,
+            predictive_guard_max_start_gap_seconds=settings.predictive_guard_max_start_gap_seconds,
         )
         return BridgeService(settings, cloud, publisher), session
     except TokenUnavailableError:

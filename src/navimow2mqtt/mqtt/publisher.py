@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, Protocol, cast
 
 from paho.mqtt import MQTTException
@@ -41,6 +42,9 @@ class PublishResult(Protocol):
 
 
 class MQTTClient(Protocol):
+    on_connect: Any
+    on_message: Any
+
     def username_pw_set(self, username: str, password: str | None = None) -> None: ...
     def tls_set(self) -> None: ...
     def will_set(self, topic: str, payload: str, qos: int, retain: bool) -> None: ...
@@ -51,10 +55,11 @@ class MQTTClient(Protocol):
     def publish(
         self, topic: str, payload: str | bytes, qos: int, retain: bool
     ) -> PublishResult: ...
+    def subscribe(self, topic: str, qos: int = 0) -> Any: ...
 
 
 class LocalMQTTPublisher:
-    """Own a local MQTT client; never subscribes to command topics."""
+    """Own the local MQTT connection, publications, and optional command subscription."""
 
     def __init__(
         self,
@@ -67,6 +72,8 @@ class LocalMQTTPublisher:
         self._run_sync = run_sync
         self._client: MQTTClient | None = None
         self._connected = False
+        self._command_handler: Callable[[str, bytes], Coroutine[Any, Any, None]] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def bridge_topic(self) -> str:
@@ -79,8 +86,55 @@ class LocalMQTTPublisher:
 
         return cast(MQTTClient, Client(client_id=self._settings.mqtt_client_id))
 
+    def set_command_handler(
+        self, handler: Callable[[str, bytes], Coroutine[Any, Any, None]]
+    ) -> None:
+        """Install the service-owned command handler before connecting.
+
+        The callback is optional because existing installations keep commands disabled
+        by default and then never subscribe to this control topic.
+        """
+        self._command_handler = handler
+
+    def _install_command_callbacks(self, client: MQTTClient) -> None:
+        if not self._settings.commands_enabled:
+            return
+
+        def on_connect(
+            callback_client: MQTTClient, _userdata: Any, _flags: Any, reason: Any, *args: Any
+        ) -> None:
+            if getattr(reason, "value", reason) == 0:
+                callback_client.subscribe(
+                    f"{self._settings.mqtt_base_topic}/+/set/command",
+                    qos=self._settings.mqtt_qos,
+                )
+
+        def on_message(_client: MQTTClient, _userdata: Any, message: Any) -> None:
+            handler = self._command_handler
+            loop = self._loop
+            if handler is None or loop is None or loop.is_closed():
+                return
+            future: concurrent.futures.Future[None] = asyncio.run_coroutine_threadsafe(
+                handler(str(message.topic), bytes(message.payload)), loop
+            )
+
+            def report_failure(done: Any) -> None:
+                try:
+                    done.result()
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "Lokaler Command konnte nicht verarbeitet werden: error=%s",
+                        type(exc).__name__,
+                    )
+
+            future.add_done_callback(report_failure)
+
+        client.on_connect = on_connect
+        client.on_message = on_message
+
     async def connect(self) -> None:
         client = self._make_client()
+        self._loop = asyncio.get_running_loop()
         try:
             if self._settings.mqtt_username:
                 password = (
@@ -95,6 +149,7 @@ class LocalMQTTPublisher:
                 qos=self._settings.mqtt_qos,
                 retain=True,
             )
+            self._install_command_callbacks(client)
             result = await asyncio.wait_for(
                 self._run_sync(
                     client.connect,
@@ -182,6 +237,14 @@ class LocalMQTTPublisher:
         payload = json.dumps(transition.to_payload(), ensure_ascii=False, separators=(",", ":"))
         await self._publish(
             topic(self._settings.mqtt_base_topic, device_key, "location", "boundary_transition"),
+            payload,
+            retain=False,
+        )
+
+    async def publish_command_result(self, device_id: str, payload: str) -> None:
+        """Publish a non-retained result; it is never a durable command state."""
+        await self._publish(
+            topic(self._settings.mqtt_base_topic, device_id, "command", "result"),
             payload,
             retain=False,
         )

@@ -6,6 +6,10 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, TypeVar
 
+from mower_sdk.models import MowerCommand
+
+from navimow2mqtt.util.redact import mask_identifier
+
 T = TypeVar("T")
 _LOGGER = logging.getLogger(__name__)
 
@@ -14,6 +18,7 @@ class MowerAPIProtocol(Protocol):
     async def async_get_devices(self) -> list[Any]: ...
     async def async_get_mqtt_user_info(self) -> dict[str, Any]: ...
     async def async_get_device_status(self, device_id: str) -> Any: ...
+    async def async_send_command(self, device_id: str, command: MowerCommand) -> dict[str, Any]: ...
     def set_token(self, token: str) -> None: ...
 
 
@@ -36,6 +41,32 @@ class RestAdapter:
 
     async def device_status(self, device_id: str) -> Any:
         return await self._call(lambda: self._api.async_get_device_status(device_id))
+
+    async def send_command(self, device_id: str, command: MowerCommand) -> dict[str, Any]:
+        """Prepare authentication, then perform exactly one SDK control write.
+
+        Unlike read operations, a command must not be repeated after an uncertain
+        cloud response.  A locally due token refresh happens before the write;
+        authentication failure from the write itself is returned to the caller.
+        """
+        if self._token_provider is not None:
+            token = await self._token_provider.access_token()
+            self._api.set_token(token)
+        try:
+            return await self._api.async_send_command(device_id, command)
+        except Exception as exc:
+            # Keep the SDK stack for diagnosis, but substitute its exception message because it
+            # may include an upstream response body.  The caller receives only the error class.
+            safe_exception = RuntimeError(type(exc).__name__)
+            _LOGGER.exception(
+                "Cloud command failed: operation=send_command device=%s command=%s "
+                "error_type=%s",
+                mask_identifier(device_id),
+                command.value,
+                type(exc).__name__,
+                exc_info=(RuntimeError, safe_exception, exc.__traceback__),
+            )
+            raise RuntimeError(type(exc).__name__) from None
 
     def update_token(self, token: str) -> None:
         self._api.set_token(token)

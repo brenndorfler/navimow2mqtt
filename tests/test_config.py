@@ -55,6 +55,21 @@ def test_token_refresh_margin_is_configurable() -> None:
         Settings.from_env(base_env() | {"NAVIMOW_TOKEN_REFRESH_MARGIN_SECONDS": "-1"})
 
 
+def test_watchdog_defaults_and_validation() -> None:
+    settings = Settings.from_env(base_env())
+    assert settings.watchdog_enabled is True
+    assert settings.watchdog_active_seconds == 120
+    assert settings.watchdog_idle_seconds == 2700
+    assert settings.watchdog_check_interval_seconds == 15
+    assert settings.watchdog_cooldown_seconds == 300
+    disabled = Settings.from_env(base_env() | {"NAVIMOW_WATCHDOG_ENABLED": "false"})
+    assert disabled.watchdog_enabled is False
+    with pytest.raises(ConfigurationError, match="kleiner"):
+        Settings.from_env(base_env() | {"NAVIMOW_WATCHDOG_ACTIVE_SECONDS": "2700"})
+    with pytest.raises(ConfigurationError, match="kleiner"):
+        Settings.from_env(base_env() | {"NAVIMOW_WATCHDOG_CHECK_INTERVAL_SECONDS": "120"})
+
+
 def test_api_base_url_is_overridable_but_requires_https() -> None:
     env = base_env() | {"NAVIMOW_API_BASE_URL": "https://regional.example"}
     assert Settings.from_env(env).api_base_url == "https://regional.example"

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mower_sdk.models import MowerCommand
 
 from navimow2mqtt.auth.client import parse_token_response, refresh_access_token
 from navimow2mqtt.auth.storage import load_token, save_token
@@ -281,6 +282,12 @@ class API:
     async def async_get_device_status(self, device_id: str) -> Any:
         return None
 
+    async def async_send_command(self, device_id: str, command: MowerCommand) -> dict[str, Any]:
+        self.calls += 1
+        error = RuntimeError("command response")
+        error.status_code = 401  # type: ignore[attr-defined]
+        raise error
+
     def set_token(self, token: str) -> None:
         self.tokens.append(token)
 
@@ -295,6 +302,9 @@ class Provider:
         self.refreshes += 1
         self.token = Secret("new-access")
         return "new-access"
+
+    async def access_token(self) -> str:
+        return self.token.reveal()
 
 
 async def test_http_401_refreshes_and_retries_exactly_once() -> None:
@@ -314,3 +324,38 @@ async def test_second_http_401_becomes_auth_required() -> None:
         await RestAdapter(api, provider).discover_devices()
     assert api.calls == 2
     assert provider.refreshes == 1
+
+
+async def test_command_401_is_not_retried_after_preflight_token_check() -> None:
+    api = API(failures=0)
+    provider = Provider()
+    with pytest.raises(RuntimeError):
+        await RestAdapter(api, provider).send_command("mower", MowerCommand.PAUSE)
+    assert api.calls == 1
+    assert api.tokens == ["rejected-access"]
+    assert provider.refreshes == 0
+
+
+async def test_command_sdk_failure_logs_sanitized_traceback_and_propagates_type(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class AttributeFailureAPI(API):
+        async def async_send_command(
+            self, device_id: str, command: MowerCommand
+        ) -> dict[str, Any]:
+            self.calls += 1
+            self.error_text = "response-secret"
+            raise AttributeError(self.error_text)
+
+    api = AttributeFailureAPI(failures=0)
+    provider = Provider()
+    caplog.set_level("ERROR", logger="navimow2mqtt.cloud.rest")
+    with pytest.raises(RuntimeError, match=r"^AttributeError$"):
+        await RestAdapter(api, provider).send_command("TEST_DEVICE_001", MowerCommand.START)
+    assert api.calls == 1
+    assert provider.refreshes == 0
+    assert "operation=send_command" in caplog.text
+    assert "command=start" in caplog.text
+    assert "error_type=AttributeError" in caplog.text
+    assert "Traceback" in caplog.text
+    assert "response-secret" not in caplog.text
