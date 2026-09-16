@@ -59,8 +59,7 @@ class RestAdapter:
             # may include an upstream response body.  The caller receives only the error class.
             safe_exception = RuntimeError(type(exc).__name__)
             _LOGGER.exception(
-                "Cloud command failed: operation=send_command device=%s command=%s "
-                "error_type=%s",
+                "Cloud command failed: operation=send_command device=%s command=%s error_type=%s",
                 mask_identifier(device_id),
                 command.value,
                 type(exc).__name__,

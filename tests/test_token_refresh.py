@@ -340,9 +340,7 @@ async def test_command_sdk_failure_logs_sanitized_traceback_and_propagates_type(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class AttributeFailureAPI(API):
-        async def async_send_command(
-            self, device_id: str, command: MowerCommand
-        ) -> dict[str, Any]:
+        async def async_send_command(self, device_id: str, command: MowerCommand) -> dict[str, Any]:
             self.calls += 1
             self.error_text = "response-secret"
             raise AttributeError(self.error_text)

@@ -324,9 +324,7 @@ async def test_control_writes_are_serialized_and_stop_uses_sdk_enum() -> None:
             self.in_flight = 0
             self.maximum_in_flight = 0
 
-        async def async_send_command(
-            self, device_id: str, command: MowerCommand
-        ) -> dict[str, Any]:
+        async def async_send_command(self, device_id: str, command: MowerCommand) -> dict[str, Any]:
             assert device_id == "abc"
             self.in_flight += 1
             self.maximum_in_flight = max(self.maximum_in_flight, self.in_flight)
@@ -445,9 +443,7 @@ class MonotonicClock:
         return self.value
 
 
-async def _watchdog_adapter(
-    clock: MonotonicClock, **settings: Any
-) -> tuple[RealCloudAdapter, SDK]:
+async def _watchdog_adapter(clock: MonotonicClock, **settings: Any) -> tuple[RealCloudAdapter, SDK]:
     WatchdogSDK.created = 0
     adapter, sdk = await _connected_adapter(
         monotonic=clock,
