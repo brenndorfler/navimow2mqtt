@@ -1,4 +1,4 @@
-FROM python:3.11-slim AS builder
+FROM python:3.14-slim AS builder
 
 ARG NAVIMOW_BUILD_DATE=unknown
 ARG NAVIMOW_GIT_COMMIT=unknown
@@ -8,7 +8,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN python -m pip install --no-cache-dir --prefix=/install .
 
-FROM python:3.11-slim
+FROM python:3.14-slim
 
 ARG NAVIMOW_BUILD_DATE=unknown
 ARG NAVIMOW_GIT_COMMIT=unknown
